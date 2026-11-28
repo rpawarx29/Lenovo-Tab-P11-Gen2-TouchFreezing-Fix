@@ -48,7 +48,7 @@ apply_awake_static() {
     write_if_ne /sys/module/ged/parameters/boost_gpu_enable 1
     write_if_ne /sys/module/ged/parameters/ged_smart_boost 1
     write_if_ne /sys/module/ged/parameters/g_fb_dvfs_threshold 45
-    [ -f /proc/game_mode ] && echo 0 > /proc/game_mode 2>/dev/null
+    [ -f /proc/game_mode ] && echo 2 > /proc/game_mode 2>/dev/null
 }
 
 enforce_awake() {

@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Patch stock S231018 vendor_boot.img for Lenovo Tab P11 Gen 2 (TB350XU / TB350FU).
 
-Applies verified ARM64 binary hooks H1..H7 (P1..P7, P9, P10) to lib/modules/himax_mmi.ko
-(driver 2.1.0.2_Tulip_01 on Android 14 S231018, kernel 5.10.233-android12-9-g9568a331d924):
-  - [P1+P2 / H1] 0x11938 + 0x119C8: Propagate real SPI read status in hx83102j_read_event_stack
-  - [P3 / H2]    0x23650: Reject short SPI reads in himax_bus_read (actual_length != w23 -> -EIO)
-  - [P4 / H3]    0x0484C: Release all touch contacts before SPI read-fail reset
-  - [P5 / H4]    0x04AEC: Release all touch contacts before exception recovery reset
-  - [P6]         0x04BC0: Fix prevent_notch recovery struct offset (#0x3C -> #0x4C)
-  - [P7 / H5]    0x1A514: Enable High-Sensitivity mode (HSEN 0x10007F14 = 0xA55AA55A) when active
-  - [P9 / H7]    0x037B8: Check BOTH p_point_num and pre_finger_mask on lift so slots clear cleanly
-  - [P10 / H6]   0x03610 + 0x036AC: Report slot state before coordinates & attributes (no 0x35/0x36 drops)
+Applies verified ARM64 binary hooks (driver 2.1.0.2_Tulip_01 on Android 14 S231018,
+kernel 5.10.233-android12-9-g9568a331d924):
+  - [P1+P2 / H1]    0x11938 + 0x119C8 : Propagate real SPI read status in hx83102j_read_event_stack
+  - [P3 / H2]       0x23650           : Reject short SPI reads in himax_bus_read (actual_length != w23 -> -EIO)
+  - [P4 / H3]       0x0484C           : Release all touch contacts before SPI read-fail reset
+  - [P5 / H4]       0x04AEC           : Release all touch contacts before exception recovery reset
+  - [P6]            0x04BC0           : Fix prevent_notch recovery struct offset (#0x3C -> #0x4C)
+  - [P7+ / H5+]     0x1A514           : Enforce HSEN=1 (0x10007F14), GameMode=2 (0x10007FE0), Idle=0 on resend when active
+  - [P9 / H7]       0x037B8           : Check BOTH p_point_num and pre_finger_mask on lift so slots clear cleanly
+  - [P10 / H6]      0x03610 + 0x036AC : Report slot state before coordinates & attributes (no 0x35/0x36 drops)
+  - [H_gmshow]      0x0BBCC           : Handle mode==2 cleanly in /proc/game_mode (himax_game_mode_show)
+  - [H_gm_floor]    0x14EB4           : Promote mode==0 -> mode=2 in himax_mcu_set_game_mode (defeats BigPalmInputPolicy resets)
+  - [H_boot]        0x1BB28           : Latch HSEN=1, GameMode=2, Idle=0 right after ZF FW load (relocated private_ts)
 Preserves native EDGE IRQ trigger (0x2002) matching hardware int_is_edge=1.
 """
 
@@ -29,8 +32,8 @@ DEFAULT_STOCK_VB = (
     / "image"
     / "vendor_boot.img"
 )
-DEFAULT_OUT_VB = REPO_ROOT.parent / "vendor_boot_TB350XU_S231018_touch_fix.img"
-DEFAULT_OUT_KO = REPO_ROOT.parent / "himax_mmi_s231018_patched.ko"
+DEFAULT_OUT_VB = REPO_ROOT.parent / "vendor_boot_custom.img"
+DEFAULT_OUT_KO = REPO_ROOT.parent / "himax_mmi_custom.ko"
 
 EXPECTED_STOCK_VB_SHA256 = "0c06ebe186f39b1ec64398fc8e3bad74b0c2a7c4fae8134822f7adcc12c0a7c4"
 EXPECTED_STOCK_KO_SHA256 = "1085f0a9b0b12dabb6a1c658982798b1bc152dddc44abae055378a7ff6ed8b29"
@@ -165,6 +168,9 @@ def build_image(stock_vb: pathlib.Path, out_vb: pathlib.Path, out_ko: pathlib.Pa
         0x037B8: bytes.fromhex("480d0034"),
         0x03610: bytes.fromhex("80ba40f9"),
         0x036AC: bytes.fromhex("b6ffff17"),
+        0x0BBCC: bytes.fromhex("c1010054"),
+        0x14EB4: bytes.fromhex("7f0a0071"),
+        0x1BB28: bytes.fromhex("fd7b43a9"),
     }
     for off, exp in expected_orig.items():
         actual = orig_text[off : off + 4]
@@ -208,15 +214,19 @@ def build_image(stock_vb: pathlib.Path, out_vb: pathlib.Path, out_ko: pathlib.Pa
     text += bytes.fromhex("a0023fd6")
     text += enc_b(len(text), 0x04AF0)
 
-    # H5 [P7]: Enable HSEN (0x10007F14 = 0xA55AA55A) when active (!ts->suspended)
+    # H5+ [P7+]: HSEN=1 + GameMode=2 + Idle=0 when active (!ts->suspended)
     H5 = len(text)
-    H5_skip = H5 + 6 * 4
+    H5_skip = H5 + 10 * 4
     text += bytes.fromhex("e87bbfa9")
     text += enc_cbz(19, True, False, H5 + 4, H5_skip)
     text += bytes.fromhex("61064039")
     text += enc_cbz(1, False, True, H5 + 12, H5_skip)
     text += bytes.fromhex("20008052")
     text += enc_bl(H5 + 20, 0x14658)
+    text += bytes.fromhex("40008052")
+    text += enc_bl(H5 + 28, 0x14E80)
+    text += bytes.fromhex("e0031f2a")
+    text += enc_bl(H5 + 36, 0x16124)
     assert len(text) == H5_skip
     text += bytes.fromhex("e87bc1a8")
     text += bytes.fromhex("696242f9")
@@ -241,6 +251,41 @@ def build_image(stock_vb: pathlib.Path, out_vb: pathlib.Path, out_ko: pathlib.Pa
     text += enc_cbz(8, False, False, len(text), 0x03960)
     text += enc_b(len(text), 0x037BC)
 
+    # H_gmshow: Handle w20==2 cleanly in himax_game_mode_show
+    H_gmshow = len(text)
+    text += enc_cond_b(0, len(text), 0x0BBD0)
+    text += bytes.fromhex("9f0a0071")
+    text += enc_cond_b(0, len(text), 0x0BBD0)
+    text += enc_b(len(text), 0x0BC04)
+
+    # H_gm_floor: Promote mode 0 -> 2 in himax_mcu_set_game_mode (blocks BigPalmInputPolicy resets)
+    H_gm_floor = len(text)
+    text += enc_cbz(19, False, True, H_gm_floor + 0, H_gm_floor + 8)
+    text += bytes.fromhex("53008052")
+    text += bytes.fromhex("7f0a0071")
+    text += enc_b(len(text), 0x14EB8)
+
+    # H_boot: Latch HSEN=1, GameMode=2, Idle=0 after cold ZF FW load in hx_0f_op_file_dirly
+    H_boot = len(text)
+    H_boot_skip = H_boot + 12 * 4
+    text += enc_cbz(20, False, True, H_boot + 0, H_boot_skip)
+    H_boot_adrp_off = len(text)
+    text += bytes.fromhex("08000090")
+    H_boot_ldr_off = len(text)
+    text += bytes.fromhex("080140f9")
+    text += enc_cbz(8, True, False, H_boot + 12, H_boot_skip)
+    text += bytes.fromhex("09054039")
+    text += enc_cbz(9, False, True, H_boot + 20, H_boot_skip)
+    text += bytes.fromhex("20008052")
+    text += enc_bl(H_boot + 28, 0x14658)
+    text += bytes.fromhex("40008052")
+    text += enc_bl(H_boot + 36, 0x14E80)
+    text += bytes.fromhex("e0031f2a")
+    text += enc_bl(H_boot + 44, 0x16124)
+    assert len(text) == H_boot_skip
+    text += bytes.fromhex("fd7b43a9")
+    text += enc_b(len(text), 0x1BB2C)
+
     text[0x11938:0x1193C] = enc_b(0x11938, H1)
     text[0x119C8:0x119CC] = bytes.fromhex("e00340b9")
     text[0x23650:0x23654] = enc_b(0x23650, H2)
@@ -251,17 +296,38 @@ def build_image(stock_vb: pathlib.Path, out_vb: pathlib.Path, out_ko: pathlib.Pa
     text[0x03610:0x03614] = enc_b(0x03610, H6)
     text[0x036AC:0x036B0] = enc_b(0x036AC, 0x03594)
     text[0x037B8:0x037BC] = enc_b(0x037B8, H7)
+    text[0x0BBCC:0x0BBD0] = enc_b(0x0BBCC, H_gmshow)
+    text[0x14EB4:0x14EB8] = enc_b(0x14EB4, H_gm_floor)
+    text[0x1BB28:0x1BB2C] = enc_b(0x1BB28, H_boot)
 
     symtab = byname[".symtab"]["data"]
     strtab = byname[".strtab"]["data"]
-    st_name = struct.unpack_from("<I", symtab, 1496 * 24)[0]
-    sym_nm = strtab[st_name : strtab.find(b"\x00", st_name)].decode()
-    assert sym_nm == "input_mt_report_slot_state"
+    def get_sym_name(idx: int) -> str:
+        st_name = struct.unpack_from("<I", symtab, idx * 24)[0]
+        return strtab[st_name : strtab.find(b"\x00", st_name)].decode()
+    assert get_sym_name(1496) == "input_mt_report_slot_state"
+    pts_syms = [i for i in range(len(symtab) // 24) if get_sym_name(i) == "private_ts"]
+    assert len(pts_syms) == 1, f"Unexpected private_ts matches: {pts_syms}"
+    pts_sym_idx = pts_syms[0]
 
-    new_ko = rebuild_elf_with_appended_text_and_rela(ko, bytes(text), [(H6_bl_off, 1496, 283, 0)])
+    extra_relas = [
+        (H6_bl_off, 1496, 283, 0),
+        (H_boot_adrp_off, pts_sym_idx, 275, 0),
+        (H_boot_ldr_off, pts_sym_idx, 286, 0),
+    ]
+    new_ko = rebuild_elf_with_appended_text_and_rela(ko, bytes(text), extra_relas)
+    v_secs = vbi.elf_sections(new_ko)
+    v_rela = next(s for s in v_secs if s["header"][1] == 4 and s["header"][7] == 1)["data"]
+    v_rela_set = {
+        (r_off, r_info >> 32, r_info & 0xFFFFFFFF, r_add)
+        for o in range(0, len(v_rela), 24)
+        for r_off, r_info, r_add in [struct.unpack_from("<QQq", v_rela, o)]
+    }
+    for exp_r in extra_relas:
+        assert exp_r in v_rela_set, f"Missing expected RELA {exp_r}"
     if out_ko is not None:
         out_ko.write_bytes(new_ko)
-    print(f"[+] Built patched himax_mmi.ko: {len(new_ko)} bytes (+{len(text) - base}B .text), SHA256={sha256(new_ko)}")
+    print(f"[+] Built patched himax_mmi.ko: {len(new_ko)} bytes (+{len(text) - base}B .text, {len(v_rela_set)} RELAs), SHA256={sha256(new_ko)}")
 
     md = Cs(CS_ARCH_ARM64, CS_MODE_ARM)
     assert len(list(md.disasm(text[base:], base))) == (len(text) - base) // 4

@@ -1,6 +1,6 @@
 id=tb350xu_touch_fix
 name=Lenovo Tab P11 Gen 2 Touch & Performance Fix (S231018)
-version=v2.0-S231018
-versionCode=200
+version=v7.0.0-S231018
+versionCode=700
 author=rpawarx29
-description=Fixes Himax HX83102J touchscreen input calibration, SurfaceFlinger 200ms timer regression, Precision Pen 2 pointer jitter, and MediaTek PowerHAL clock drops on Android 14 S231018. Preserves native Settings refresh rate and stock haptics.
+description=Fixes Himax HX83102J touchscreen input calibration, SurfaceFlinger idle/touch timers, Game Mode 2 latch, Precision Pen 2 pointer jitter, and MediaTek PowerHAL clock drops on Android 14 S231018. Preserves native Settings refresh rate and stock haptics.

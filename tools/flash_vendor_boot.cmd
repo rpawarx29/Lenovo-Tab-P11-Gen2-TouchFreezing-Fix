@@ -3,7 +3,7 @@ setlocal EnableDelayedExpansion
 title TB350XU S231018 Touch Fix - Fastboot A/B Flasher
 
 set "SCRIPT_DIR=%~dp0"
-set "IMG_NAME=vendor_boot_TB350XU_S231018_touch_fix.img"
+set "IMG_NAME=vendor_boot_custom.img"
 
 if exist "%~1" (
     set "IMG_PATH=%~1"
@@ -11,6 +11,8 @@ if exist "%~1" (
     set "IMG_PATH=%SCRIPT_DIR%..\%IMG_NAME%"
 ) else if exist "%SCRIPT_DIR%..\..\%IMG_NAME%" (
     set "IMG_PATH=%SCRIPT_DIR%..\..\%IMG_NAME%"
+) else if exist "%SCRIPT_DIR%..\..\custom_rom_build\out\%IMG_NAME%" (
+    set "IMG_PATH=%SCRIPT_DIR%..\..\custom_rom_build\out\%IMG_NAME%"
 ) else (
     echo [ERROR] Could not locate %IMG_NAME%.
     echo Run: python tools\patch_vendor_boot.py

@@ -1,163 +1,149 @@
-# Lenovo Tab P11 Gen 2 (`TB350XU` / `TB350FU`) — Touch & Typing Fix (`Android 14 S231018`)
+# Lenovo Tab P11 Gen 2 (`TB350XU` / `TB350FU`) — Touch, Game Mode & Custom ROM Fix (`Android 14 S231018` `v7.0.0`)
 
 [![ROM](https://img.shields.io/badge/ROM-Android%2014%20(S231018)-blue.svg)](docs/S231018_VERIFICATION_REPORT.md)
 [![Hardware](https://img.shields.io/badge/SoC-MediaTek%20Helio%20G99%20%7C%20HX83102J-orange.svg)](docs/ALL_VERIFIED_BUGS.md)
-[![Root](https://img.shields.io/badge/Root-APatch%20%7C%20KernelSU%20%7C%20Magisk-green.svg)](#step-3-install-root-module)
+[![Version](https://img.shields.io/badge/Release-v7.0.0--S231018-green.svg)](docs/CHANGELOG.md)
 [![License](https://img.shields.io/badge/License-GPL%202.0-lightgrey.svg)](docs/ROLLBACK.md)
 
-Complete kernel (`vendor_boot` -> `himax_mmi.ko`) and userspace (`APatch` / `Magisk` / `KernelSU` module) fix for touchscreen freezes, dropped typing keystrokes, disabled High-Sensitivity mode (`HSEN`), PowerHAL clock resets, and Precision Pen 2 stroke wobble on the **Lenovo Tab P11 Gen 2** running stock **Android 14 S231018**.
+Complete firmware, Device Tree (`dtbo`), kernel driver (`vendor_boot` -> `himax_mmi.ko`), `super` partition (`vendor_dlkm` / `vendor` / `system`), and companion root module fix for touchscreen freezes, dropped typing keystrokes, `BigPalmInputPolicy` Game Mode `0` resets, `30 px` dead bezel edges, `9 MHz` SPI throttling, and Precision Pen 2 stroke wobble on the **Lenovo Tab P11 Gen 2** (`Android 14 S231018`).
 
 **Core Behavior Preserved:**
-- Native Settings refresh rate selector (`60Hz / Auto / 120Hz`) remains unlocked (no forced 120Hz lock).
+- **`com.lenovo.penservice` stays ON** (`1.0.8.019320240908`, `enabled=0`).
+- Native Settings refresh rate selector (`60Hz / Auto / 120Hz`) stays unlocked.
 - Stock hardware vibration (`soc:regulator_vibrator`) remains enabled and untouched.
-- Native `EDGE` interrupt trigger (`0x2002`) matching S231018 firmware is preserved (no forced Level-Low sticky releases).
+- Native `EDGE` interrupt trigger (`0x2002`) matching S231018 firmware is preserved.
+- SELinux remains `Enforcing`; `userdata` is never wiped.
 
 ---
 
-## 1. Supported Hardware & Software
+## 1. Two Supported Install Paths
+
+| Path | Partitions Flashed | Root Touch Module Needed? | What You Get |
+| :--- | :--- | :--- | :--- |
+| **Track A: Full Custom ROM Build (`v7.0.0`)** *(Recommended — verified standalone on `HVA5R4L6`)* | `vbmeta_a`, `vbmeta_vendor_a`, `vbmeta_system_a`, `dtbo_a`, `vendor_boot_a`, `super` (`super_custom.img`) | **No** *(touch module disabled)* | Everything baked natively: `12 MHz` DTBO SPI, rebuilt `himax_mmi.ko` (`H1..H7` + `H_boot` + `H_gm_floor` + `H_gmshow`), `8 px` Himax FW bezel edges + CRC-32C, `vendor_dlkm` Goodix cleanup, `powerscntbl.xml` CPU/GPU touch boost, `surfaceflinger.rc priority -20`, `build.prop` timers, and `/system/usr/idc/himax-*.idc`. |
+| **Track B: Minimal `vendor_boot` + Root Module** | `vendor_boot_a` (`vendor_boot_custom.img`) | **Yes** (`releases/tb350xu-s231018-touch-fix.zip`) | Patched `himax_mmi.ko` (`HSEN=1`, `Game Mode=2`, `Idle=0`, `BigPalmInputPolicy` `0->2` lock, Type-B slot ordering, SPI error checks) + Magisk/APatch/KSU userspace IDC, `system.prop`, and `service.sh` PowerHAL floor guard. Keeps `veritymode = enforcing`. |
+
+---
+
+## 2. Supported Hardware & Software
 
 | Item | Verified Specification |
 | :--- | :--- |
 | **Models** | Lenovo Tab P11 (2nd Gen) — `TB350XU` (LTE) & `TB350FU` (Wi-Fi) |
 | **SoC / Clusters / GPU** | MediaTek Helio G99 (`MT6789`) — `policy0` (6x A55, 500–2000 MHz), `policy6` (2x A76, 725–2200 MHz), Mali-G57 MC2 (`13000000.mali`, 390–1100 MHz) |
 | **Target Stock ROM** | `TB350XU_USER_S231018_2601050930_MP_ROW` (`TB350XU_S231018_260105_ROW`, Android 14) |
-| **Kernel Vermagic** | `5.10.233-android12-9-g9568a331d924 SMP preempt mod_unload modversions aarch64` *(MTK GKI 5.10 kernel branch running Android 14 S231018)* |
+| **Kernel Vermagic** | `5.10.233-android12-9-g9568a331d924 SMP preempt mod_unload modversions aarch64` |
 | **Touch Controller & Panel** | Himax `HX83102J`, `Huaqin_BOE`, Project `Tulip_AX6298`, `FW_VER = 0xC402`, Driver `2.1.0.2_Tulip_01` |
-| **SPI & Interrupt Lines** | `IRQ 72` (`1100a000.spi0`), `IRQ 206` (`mtk-eint 54 Edge himax_tp`), nodes `himax-touchscreen` & `himax-stylus` |
-| **Partitions & Boot State** | A/B layout (`vendor_boot_a` / `vendor_boot_b`), unlocked bootloader (`orange`), `veritymode = enforcing` |
-| **Tested Root Stack** | APatch (`11282` / `0.13.9`), compatible with KernelSU & Magisk; tested alongside `zygisksu`, `playintegrityfix`, `magic_mount`, `zygisk-assistant`, and `zygisk_shamiko` |
+| **SPI & Interrupt Lines** | **`12 MHz` (`0x00b71b00`)** `1100a000.spi0`, `IRQ 206` (`mtk-eint 54 Edge himax_tp`), `himax-touchscreen` (`event6`) & `himax-stylus` (`event7`) |
 
 ---
 
-## 2. Architecture (Two Required Layers)
-
-Both layers are needed together on S231018: patching only the userspace module leaves kernel `InputReader (0x35/0x36)` drops and disabled `HSEN`; patching only `vendor_boot` leaves the `200ms` SurfaceFlinger timer regression and PowerHAL resetting GPU/CPU/`thrm_enable` floors after app switches.
+## 3. Architecture of Fixes (`BUG-01..BUG-29`)
 
 ```text
-Layer 1 — Kernel Driver (vendor_boot -> lib/modules/himax_mmi.ko)
-  [P1+P2 / H1] 0x11938, 0x119C8 : Propagate SPI read error status instead of hardcoded return 1
-  [P3 / H2]    0x23650          : Reject truncated SPI reads (actual_length != len + 3 -> -EIO + unlock)
-  [P4+P5/H3+H4]0x0484C, 0x04AEC : Clear all active touch slots before SPI / exception resets
-  [P6]         0x04BC0          : Fix prevent_notch recovery buffer offset (#0x3C -> #0x4C)
-  [P7 / H5]    0x1A514          : Enable High-Sensitivity mode (0x10007F14 = 0xA55AA55A) on boot & resume
-  [P9 / H7]    0x037B8          : Check both p_point_num and pre_finger_mask ([x20, #0x90]) on lift
-  [P10 / H6]   0x03610, 0x036AC : Emit input_mt_report_slot_state before coordinates & attributes
-  [Native IRQ] 0x23C8C..0x23CA0 : Preserve hardware Edge trigger mode (0x2002)
+Layer 0 — Device Tree Overlay (dtbo_custom.img)
+  0x1F24            : himax_touch@0 spi-max-frequency 9 MHz (0x00895440) -> 12 MHz (0x00b71b00) + AVB footer
 
-Layer 2 — Android Input, Display & PowerHAL (magisk_module -> tb350xu-s231018-touch-fix.zip)
-  system.prop : Restore ro.surface_flinger.set_touch_timer_ms=2000 (was 200ms)
-                windowsmgr.max_events_per_sec=240, ro.surface_flinger.set_idle_timer_ms=1000,
-                debug.sf.disable_backpressure=1
-  /system/usr/idc/ : himax-touchscreen.idc (pressure.calibration=none, size.calibration=diameter)
-                     himax-stylus.idc (Precision Pen 2 touchScreen/spots, 4096 pressure, filter=2)
-  service.sh  : Zero-fork backlight poll (2s awake / 5s asleep) restores drifted awake floors
-                (policy0 >= 1200000, policy6 >= 1400000, sugov_ext down=30000us, gpu_bottom >= 648000,
-                 fpsgo_enable=0, thrm_enable=0, top-app/cpu.uclamp.latency_sensitive=1)
-                without downgrading active PowerHAL boosts; sleeps at 500/725/390MHz when screen off;
-                sets /proc/game_mode=0 once per wake (no 2s SPI read loop or dmesg spam)
+Layer 1 — Kernel Driver (vendor_boot_custom.img -> lib/modules/himax_mmi.ko, +260B .text, 11539 RELAs)
+  [P1+P2 / H1]       0x11938, 0x119C8 : Propagate real SPI read status in hx83102j_read_event_stack
+  [P3 / H2]          0x23650          : Reject short SPI reads (actual_length != len + 3 -> -EIO + unlock)
+  [P4+P5 / H3+H4]    0x0484C, 0x04AEC : Call himax_report_all_leave_event before SPI/exception resets
+  [P6]               0x04BC0          : Fix prevent_notch recovery struct offset (#0x3C -> #0x4C)
+  [P7+ / H5+]        0x1A514          : Force HSEN=1 (0x10007F14), GameMode=2 (0x10007FE0), Idle=0 when active
+  [P9 / H7]          0x037B8          : Check both p_point_num and pre_finger_mask ([x20, #0x90]) on lift
+  [P10 / H6]         0x03610, 0x036AC : Emit input_mt_report_slot_state (RELA sym 1496) before coordinates
+  [H_gmshow]         0x0BBCC          : Recognize mode == 2 cleanly as "palm mode is on\n" in /proc/game_mode
+  [H_gm_floor]       0x14EB4          : Promote mode 0 -> 2 in himax_mcu_set_game_mode (defeats BigPalmInputPolicy resets)
+  [H_boot]           0x1BB28          : Relocated private_ts (RELA 275/286) latch HSEN=1/GameMode=2/Idle=0 after ZF FW load
+
+Layer 2 — Super Partition (super_custom.img LP v10.2) OR Root Module (tb350xu-s231018-touch-fix.zip)
+  vendor_dlkm_a      : Removed unused gt9886.ko & gt9896s.ko from modules.load (171 -> 169)
+  vendor_a           : Himax_firmware_{boe,self_boe,boe_2}.bin Part[2] edge margins 30px (0x1e) -> 8px (0x08) + CRC-32C;
+                       powerscntbl.xml MTKPOWER_HINT_APP_TOUCH (Cluster0 4.0G / Cluster1 2.0G / GPU 2 / UCLAMP_MIN_TA=100);
+                       vendor/build.prop (hw_hfr_suspend=0, set_idle_timer_ms=0, set_touch_timer_ms=4000)
+  system_a           : Baked /system/usr/idc/himax-touchscreen.idc (pressure.calibration=none, size=diameter)
+                       and himax-stylus.idc (Precision Pen 2 4096-level physical pressure, filter.level=2);
+                       surfaceflinger.rc priority -20; system/build.prop (set_idle_timer_ms=0, touch_timer_ms=4000, fling=30, scroll=20)
 ```
 
 ---
 
-## 3. Summary of All 24 Verified Issues
-
-Full disassembly offsets, relocation details, and live telemetry are documented in [`docs/ALL_VERIFIED_BUGS.md`](docs/ALL_VERIFIED_BUGS.md) and [`docs/S231018_VERIFICATION_REPORT.md`](docs/S231018_VERIFICATION_REPORT.md).
-
-| Bug ID(s) | Subsystem | Finding / Root Cause on S231018 | Resolution |
-| :--- | :--- | :--- | :--- |
-| **BUG-01** | `hx83102j_read_event_stack` | Ignores `himax_bus_read()` result and returns `1` | Fixed (`H1` via `[sp+0]`) |
-| **BUG-02** | `himax_bus_read` | Skips `spi_message.actual_length` validation | Fixed (`H2` -> `-EIO` + unlock) |
-| **BUG-03** | `himax_ts_work` | Missing pre-reset contact cleanup before resets | Fixed (`H3`, `H4` -> `0x054E8`) |
-| **BUG-04** | `himax_ts_work` | Wrong `prevent_notch` struct offset (`#0x3c`) | Fixed (`P6` -> `#0x4c`) |
-| **BUG-05** | `himax_mcu_resend_cmd_func` | `HSEN` (`0x10007F14`) stays `0x00000000` | Fixed (`H5` -> `0x5A 0xA5 0x5A 0xA5`) |
-| **BUG-06 / 07 / 08** | FW / BSS / Mutex | Palm-pen priority lock, symbol alignment, SPI mutex scope | Mitigated / Benign / Preserved |
-| **BUG-09** | `request_threaded_irq` | Older Level-Low (`0x2008`) override vs hardware `EDGE` mode | Intentionally omitted on S231018 |
-| **BUG-10 / 19** | `himax_report_data` | Release branch checked `p_point_num` only (`pre_finger_mask` ignored) | Fixed (`H7`: ORs `[x20, #0x90]`) |
-| **BUG-11 / 12 / 24** | InputReader `.idc` | Pressure threshold lag, motion smoothing, dead `himax_tp.idc` | Fixed in `/system/usr/idc/` |
-| **BUG-13 / 20** | `himax_report_data` | `0x35/0x36` sent before tracking ID; `.rela.text.himax_report_data_init` safety | Fixed (`H6` + `sym 1496` reloc) |
-| **BUG-14 / 21** | SurfaceFlinger | Old module `set_touch_timer_ms=200` dropped refresh between taps | Fixed (`2000ms`); native RR kept |
-| **BUG-15 / 22** | FPSGO / MTK PowerHAL | `mtkpower@1.0-service` resets clocks, GPU, `thrm_enable`, and `sugov_ext` | Fixed (2s awake guard loop) |
-| **BUG-16 / 17** | SystemUI / Pen 2 | Window blur shader stall; stylus treated as `pointer` | Fixed (`disable_window_blurs=1` + IDC) |
-| **BUG-18** | Vibrator Driver | Legacy `soc:regulator_vibrator` unbind / haptics mute | Removed (S231018 haptics are clean) |
-| **BUG-23** | `/proc/game_mode` | Reading `/proc/game_mode` in loop floods SPI & `[HXTP][ERROR]` logs | Fixed (one-shot `echo 0` on wake) |
-
----
-
-## 4. Step-by-Step Installation Guide (`S231018`)
+## 4. Reproducible Build & Flash Instructions (`S231018`)
 
 ### Prerequisites
-- Stock Android 14 ROM **`TB350XU_USER_S231018_2601050930_MP_ROW`** (`TB350XU_S231018_260105_ROW`).
+- Stock Android 14 ROM **`TB350XU_USER_S231018_2601050930_MP_ROW`** placed next to this repository.
 - Unlocked bootloader (`fastboot getvar unlocked` = `yes`). **Never relock the bootloader with patched images.**
 - Python 3.10+ with `capstone` and `lz4` (`pip install capstone lz4`) plus Android `adb` and `fastboot`.
-- Root manager installed (**APatch**, **KernelSU**, or **Magisk**).
 
-### Step 1: Build & Verify `vendor_boot` Image
-From stock `TB350XU_USER_S231018_2601050930_MP_ROW\image\vendor_boot.img` (`0c06ebe1...`):
-```bash
-python tools/patch_vendor_boot.py \
-  --stock-vendor-boot "TB350XU_USER_S231018_2601050930_MP_ROW/image/vendor_boot.img" \
-  --out-img "vendor_boot_TB350XU_S231018_touch_fix.img"
-```
-Confirm the SHA-256 matches [`SHA256SUMS.txt`](SHA256SUMS.txt):
-- `vendor_boot_TB350XU_S231018_touch_fix.img` = `f570272f25a1c2354b60469cda6e163c56c149f5f84f2ebf0cddc21565c77402`
+### Track A: Build & Flash Full Custom ROM (`dtbo`, `vendor_boot`, `vbmeta*`, `super`)
+1. Build `dtbo_custom.img`, `vendor_boot_custom.img`, `himax_mmi_custom.ko`, `vbmeta*.img`, and extract stock `super` slices:
+   ```bash
+   python tools/custom_rom/build_1_dtbo_vb_slices.py
+   ```
+   *(Pass `--vendor-boot-only` to rebuild only `vendor_boot_custom.img` and `himax_mmi_custom.ko`.)*
+2. Patch ext4 slices via rooted ADB loop mounts (`e2fsck -fn` verified) and repack `super_custom.img` (LP v10.2 sparse):
+   ```bash
+   python tools/custom_rom/build_2_edit_super.py all
+   ```
+3. Run static AVB/sparse preflight check:
+   ```bash
+   python tools/custom_rom/preflight_verify.py
+   ```
+4. Flash all images safely without touching `userdata`:
+   ```bash
+   python tools/custom_rom/flash_custom_rom.py --disable-legacy-module
+   ```
+   *(Or run `tools\custom_rom\flash_custom_rom.cmd` against downloaded GitHub Release assets.)*
+5. Verify hardware SRAM, DTBO SPI frequency, IDCs, PenService, and suspend/resume persistence live:
+   ```bash
+   python tools/custom_rom/live_verify_rom.py
+   ```
 
-### Step 2: Flash `vendor_boot` (Active Slot First)
-1. Reboot to fastboot and check current active slot:
+### Track B: Build & Flash Minimal `vendor_boot` + Root Module Only
+1. Build `vendor_boot_custom.img`:
+   ```bash
+   python tools/patch_vendor_boot.py
+   ```
+2. Verify SHA-256 matches [`SHA256SUMS.txt`](SHA256SUMS.txt), then flash active slot first:
    ```cmd
    adb reboot bootloader
-   fastboot devices
    fastboot getvar current-slot
-   fastboot getvar unlocked
-   ```
-2. Flash the active slot first (`_a` shown; use `_b` if `current-slot: b`) and boot to test while leaving the other slot as an untouched fallback:
-   ```cmd
-   fastboot flash vendor_boot_a vendor_boot_TB350XU_S231018_touch_fix.img
+   fastboot flash vendor_boot_a vendor_boot_custom.img
    fastboot reboot
    ```
-   *(Or use `tools\flash_vendor_boot.cmd` interactively.)*
-   After verifying touch/typing works cleanly, you can optionally mirror the image to `vendor_boot_b` too.
+   *(Or run `tools\flash_vendor_boot.cmd`.)*
+3. Install [`releases/tb350xu-s231018-touch-fix.zip`](releases/tb350xu-s231018-touch-fix.zip) in **APatch / Magisk / KernelSU Manager** and reboot once.
 
-### Step 3: Install Root Module
-1. Use [`releases/tb350xu-s231018-touch-fix.zip`](releases/tb350xu-s231018-touch-fix.zip) (or regenerate identically with `python tools/pack_module.py`).
-2. In **APatch** / **Magisk** / **KernelSU Manager** -> **Modules** -> **Install**, flash `tb350xu-s231018-touch-fix.zip`.
-3. Reboot once so `system.prop`, `/system/usr/idc/*.idc`, and `service.sh` load (`customize.sh` automatically schedules removal of older `helio_g99_oc` or `tb350xu_master_touch_fix` module folders if present).
+---
 
-### Step 4: Verify Live Hardware & Input Behavior
+## 5. Quick Live Verification Commands
 Via `adb shell su`:
 ```sh
-# 1. Confirm HSEN (0x10007F14) is ACTIVE (0x5A 0xA5 0x5A 0xA5)
+# 1. Confirm HSEN (0x10007F14) and Game Mode 2 (0x10007FE0)
 echo "register,r:x10007F14" > /proc/android_touch/debug && cat /proc/android_touch/debug | head -n 3
+echo "register,r:x10007FE0" > /proc/android_touch/debug && cat /proc/android_touch/debug | head -n 3
+cat /proc/game_mode
 
-# 2. Confirm native Edge trigger mode and loaded driver
-echo "int" > /proc/android_touch/debug && cat /proc/android_touch/debug
-lsmod | grep himax_mmi
+# 2. Confirm 12 MHz SPI clock (Full Custom ROM Track A)
+od -An -tx1 -v /sys/firmware/devicetree/base/soc/spi0@1100a000/himax_touch@0/spi-max-frequency
 
-# 3. Confirm 2000ms SurfaceFlinger touch timer and unlocked Settings refresh rate
-getprop ro.surface_flinger.set_touch_timer_ms
-settings get system min_refresh_rate
-settings get system peak_refresh_rate
+# 3. Confirm baked IDC files & PenService ON
+dumpsys input | grep -E "himax|ConfigurationFile" | head -n 10
+dumpsys package com.lenovo.penservice | grep enabled=
 
-# 4. Confirm PowerHAL-resistant awake floors and clean kernel log
-head -n 1 /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq \
-          /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq \
-          /sys/devices/system/cpu/cpufreq/policy0/sugov_ext/down_rate_limit_us \
-          /sys/module/ged/parameters/gpu_bottom_freq \
-          /sys/kernel/fpsgo/fbt/thrm_enable \
-          /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive
-dmesg | grep -iE "HXTP|himax" | tail -n 10
-
-# 5. Confirm zero InputReader coordinate ordering warnings after typing
-logcat -d -s InputReader:W
+# 4. Confirm clean kernel log
+dmesg | grep -iE "HXTP|himax" | tail -n 15
 ```
 
 ---
 
-## 5. Documentation & Tools Index
-- Bug inventory (`BUG-01..BUG-24`): [`docs/ALL_VERIFIED_BUGS.md`](docs/ALL_VERIFIED_BUGS.md)
+## 6. Documentation & Tools Index
+- Bug inventory (`BUG-01..BUG-29`): [`docs/ALL_VERIFIED_BUGS.md`](docs/ALL_VERIFIED_BUGS.md)
 - Live hardware verification report: [`docs/S231018_VERIFICATION_REPORT.md`](docs/S231018_VERIFICATION_REPORT.md)
 - Rollback & recovery guide: [`docs/ROLLBACK.md`](docs/ROLLBACK.md)
 - Bootloader & AVB analysis: [`docs/BOOTLOADER_AND_AVB_FEASIBILITY.md`](docs/BOOTLOADER_AND_AVB_FEASIBILITY.md)
 - Sensitivity / `HSEN` analysis: [`docs/SENSITIVITY_RESEARCH_AND_TUNING.md`](docs/SENSITIVITY_RESEARCH_AND_TUNING.md)
 - USB power & resume flow: [`docs/USB_POWER_AND_RESUME_ANALYSIS.md`](docs/USB_POWER_AND_RESUME_ANALYSIS.md)
 - Changelog: [`docs/CHANGELOG.md`](docs/CHANGELOG.md)
-- Live touch log monitor: [`tools/monitor_touch.py`](tools/monitor_touch.py) / [`tools/monitor_touch.cmd`](tools/monitor_touch.cmd)
+- Custom ROM builder suite: [`tools/custom_rom/`](tools/custom_rom/)
+- Live touch monitor: [`tools/monitor_touch.py`](tools/monitor_touch.py) / [`tools/monitor_touch.cmd`](tools/monitor_touch.cmd)

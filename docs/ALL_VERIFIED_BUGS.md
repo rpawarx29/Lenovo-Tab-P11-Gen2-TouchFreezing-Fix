@@ -7,7 +7,7 @@
 
 ---
 
-## Summary Table (`BUG-01` through `BUG-24`)
+## Summary Table (`BUG-01` through `BUG-29`)
 
 | ID | Subsystem | Defect / Finding on S231018 | Location | Status & Fix |
 | :--- | :--- | :--- | :--- | :--- |
@@ -15,26 +15,31 @@
 | **BUG-02** | `himax_mmi.ko` | `himax_bus_read` skips `spi_message.actual_length` check after `spi_sync` returns `0` | `.text + 0x23650` | **Fixed (`H2` / `P3`)** |
 | **BUG-03** | `himax_mmi.ko` | Missing `himax_report_all_leave_event` prior to SPI read-fail / exception resets | `.text + 0x0484C`, `0x04AEC` | **Fixed (`H3+H4` / `P4+P5`)** |
 | **BUG-04** | `himax_mmi.ko` | `prevent_notch` recovery uses wrong pointer offset `ts + 0x3C` instead of `ts + 0x4C` | `.text + 0x04BC0` | **Fixed (`P6`)** |
-| **BUG-05** | `himax_mmi.ko` | High-Sensitivity Mode (`HSEN`, `0x10007F14`) stays `0x00000000` on boot & resume | `.text + 0x1A514` | **Fixed (`H5` / `P7`)** |
-| **BUG-06** | Controller FW | Firmware palm/stylus priority can stall finger packets if leave packets are missed | Packet parser / recovery | **Mitigated** by `H3`/`H4`/`H7` + clean `game_mode=0` |
+| **BUG-05** | `himax_mmi.ko` | High-Sensitivity Mode (`HSEN`, `0x10007F14`) & `Idle=0` not latched on cold ZF load / resend | `.text + 0x1A514`, `0x1BB28` | **Fixed (`H5+` & `H_boot`)** |
+| **BUG-06** | Controller FW | Firmware palm/stylus priority can stall finger packets if leave packets are missed | Packet parser / recovery | **Mitigated** by `H3`/`H4`/`H7` + `Game Mode 2` lock |
 | **BUG-07** | Symbol Layout | `mtk_charger_framework` writes 32-bit int to 1-byte `tp_usb_plug_status` | `.bss` alignment padding | **Verified Benign** (aligned padding before `private_ts`) |
 | **BUG-08** | Driver Mutex | Multi-packet SPI mutex spans inside `himax_ts_work` vs bus reads | `private_ts + 0x210` | **Preserved Safely** (unlock verified on `-EIO` in `H2`) |
 | **BUG-09** | `request_threaded_irq` | Older Level-Low (`0x2008`) IRQ experiment vs native hardware `EDGE` mode | `0x23C80..0x23CA0` | **Intentionally Omitted** on S231018 (uses native `0x2002` Edge IRQ) |
 | **BUG-10** | `himax_mmi.ko` | Finger lift path only checks `p_point_num`, leaving stuck slots if masked | `.text + 0x037B8` | **Fixed (`H7` / `P9`)** (`p_point_num \| pre_finger_mask`) |
-| **BUG-11** | `InputReader` IDC | Stock pressure scaling (`pressure.scale`) drops light/fast finger taps | `/system/usr/idc/` | **Fixed** (`touch.pressure.calibration = none`) |
-| **BUG-12** | `InputReader` IDC | Motion smoothing filter dampens quick taps and small typing slides | `/system/usr/idc/` | **Fixed** (raw unfiltered touchscreen IDC) |
+| **BUG-11** | `InputReader` IDC | Stock pressure scaling (`pressure.scale`) drops light/fast finger taps | `/system/usr/idc/` | **Fixed** (`touch.pressure.calibration = none`, baked in `system_a`) |
+| **BUG-12** | `InputReader` IDC | Motion smoothing filter dampens quick taps and small typing slides | `/system/usr/idc/` | **Fixed** (raw unfiltered touchscreen IDC, baked in `system_a`) |
 | **BUG-13** | `himax_mmi.ko` | Type-B `X/Y` coordinates emitted before `ABS_MT_TRACKING_ID` | `.text + 0x03610`, `0x036AC` | **Fixed (`H6` / `P10`)** (see `BUG-20` below) |
-| **BUG-14** | Display Policy | Forced 120Hz lock workaround vs native refresh rate toggle | System settings | **Excluded by Choice**; fixed via `BUG-21` (`touch_timer=2000`) |
-| **BUG-15** | DVFS / Thermal | MTK `fpsgo` & thermal limits throttling CPUs under touch load | `/sys/kernel/fpsgo/` | **Fixed** (`fpsgo_enable=0`, `thrm_enable=0`, `boost_ta=1`) |
+| **BUG-14** | Display Policy | Forced 120Hz lock workaround vs native refresh rate toggle | System settings | **Excluded by Choice**; fixed via `BUG-21` + `BUG-29` |
+| **BUG-15** | DVFS / Thermal | MTK `fpsgo` & thermal limits throttling CPUs under touch load | `/sys/kernel/fpsgo/`, `powerscntbl.xml` | **Fixed** (`powerscntbl.xml` baked in `vendor_a` / module) |
 | **BUG-16** | SystemUI / OTA | Broken blur scrim (`disable_window_blurs=0`) + Lenovo OTA stalls GPU | Global settings / PM | **Fixed** (`disable_window_blurs=1`, OTA disabled) |
-| **BUG-17** | `InputReader` IDC | Precision Pen 2 classified as `pointer`, adding mouse jitter on diagonal lines | `himax-stylus.idc` | **Fixed** (`touchScreen` + `spots` + 12-bit scale + `filter.level=2`) |
+| **BUG-17** | `InputReader` IDC | Precision Pen 2 classified as `pointer`, adding mouse jitter on diagonal lines | `/system/usr/idc/himax-stylus.idc` | **Fixed** (`touchScreen` + `spots` + 12-bit scale + `filter.level=2`) |
 | **BUG-18** | Platform Vibrator | Legacy `soc:regulator_vibrator` unbind / haptics mute | `/sys/class/leds/vibrator` | **Removed** (issue absent on S231018; stock haptics intact) |
-| **BUG-19** | `himax_mmi.ko` | **S231018:** `himax_report_data` exit skips cleanup when `pre_finger_mask` non-zero | `0x037B8` -> `0x24A54` | **Fixed (`H7`)**: loads `ldrh w9, [x20, #0x90]` & ORs with `w8` |
-| **BUG-20** | `himax_mmi.ko` | **S231018:** `.rela.text.himax_report_data_init` + PAC/SCS break naive slot fixes; stock drops `0x35/0x36` | `0x03610`, `0x036AC` | **Fixed (`H6`)**: appends reloc `sym 1496`, preserves `x8`/`x30`, tail -> `0x03594` |
-| **BUG-21** | SurfaceFlinger | **S231018:** `set_touch_timer_ms=200` drops display cadence mid-typing (`stock=2000`) | `system.prop` | **Fixed**: restored `ro.surface_flinger.set_touch_timer_ms=2000` |
-| **BUG-22** | MTK PowerHAL | **S231018:** `mtkpower@1.0-service` resets GPU/CPU/`thrm_enable`/`sugov_ext` after hints | Sysfs runtime drift | **Fixed**: 2s awake floor guard (`raise_if_lt`) + `down_rate_limit_us=30000` |
-| **BUG-23** | `procfs` / SPI | **S231018:** Reading `/proc/game_mode` in loop triggers SPI reads & `[HXTP][ERROR]` dmesg spam | `/proc/game_mode` | **Fixed**: one-shot `echo 0 > /proc/game_mode` on boot/wake only |
-| **BUG-24** | Overlay / IDC | **S231018:** Unused `himax_tp.idc` duplicate & non-existent `/data/system/devices/idc/` | `magisk_module/` | **Fixed**: removed `himax_tp.idc`; `/system/usr/idc/` only |
+| **BUG-19** | `himax_mmi.ko` | **S231018:** `himax_report_data` exit skips cleanup when `pre_finger_mask` non-zero | `0x037B8` -> `0x24A64` | **Fixed (`H7`)**: loads `ldrh w9, [x20, #0x90]` & ORs with `w8` |
+| **BUG-20** | `himax_mmi.ko` | **S231018:** `.rela.text` + PAC/SCS break naive slot fixes; stock drops `0x35/0x36` | `0x03610`, `0x036AC` | **Fixed (`H6`)**: appends reloc `sym 1496`, preserves `x8`/`x30`, tail -> `0x03594` |
+| **BUG-21** | SurfaceFlinger | **S231018:** `set_touch_timer_ms=200` drops display cadence mid-typing (`stock=2000`) | `system/build.prop`, `vendor/build.prop` | **Fixed**: `set_touch_timer_ms=4000`, `set_idle_timer_ms=0` (RR toggle unlocked) |
+| **BUG-22** | MTK PowerHAL | **S231018:** `mtkpower@1.0-service` drops touch boost floors & `hw_hfr_suspend=1` | `/vendor/etc/powerscntbl.xml`, `build.prop` | **Fixed**: baked Cluster 0/1 (`4.0G`/`2.0G`) + GPU + `UCLAMP=100` hints & module guard |
+| **BUG-23** | `procfs` / Game Mode | **S231018:** `/proc/game_mode` poll floods SPI; mode `2` unrecognized in `game_mode_show` | `0x0BBCC` -> `0x24A74` | **Fixed (`H_gmshow`)**: mode `2` cleanly prints `"palm mode is on\n"` |
+| **BUG-24** | Overlay / IDC | **S231018:** Unused `himax_tp.idc` duplicate & non-existent `/data/system/devices/idc/` | `system_a` & `magisk_module/` | **Fixed**: baked directly into `/system/usr/idc/` (zero bind-mount) |
+| **BUG-25** | `dtbo` SPI Bus | Stock DTBO limits `himax_touch@0` `spi-max-frequency` to `9 MHz` (`0x00895440`) | `dtbo.img + 0x1F24` | **Fixed (`dtbo_custom.img`)**: raised to **`12 MHz` (`0x00b71b00`)** + AVB footer |
+| **BUG-26** | `himax_mmi.ko` | Cold Zero-Flash SRAM upload resets `HSEN`, `GameMode`, `Idle`; `private_ts` needs RELA | `0x1BB28` -> `0x24A94` | **Fixed (`H_boot`)**: relocated `adrp/ldr private_ts` (`RELA 275/286`) -> `HSEN=1, GM=2, Idle=0` |
+| **BUG-27** | `BigPalmInputPolicy` | Lenovo `TouchscreenServiceManager` writes `setBigPalm(0)` on app switch (resets IC to `0`) | `0x14EB4` -> `0x24A84` | **Fixed (`H_gm_floor`)**: promotes `mode 0 -> 2` in `himax_mcu_set_game_mode` |
+| **BUG-28** | Himax ZF Firmware | Stock `Part[2]` edge table (`0x10007268`) enforces `30 px` (`0x1e`) dead bezel margins | `/vendor/firmware/Himax_firmware*_boe*.bin` | **Fixed (`vendor_a`)**: reduced 4 edges `30 px -> 8 px` (`0x08`) + Himax CRC-32C |
+| **BUG-29** | `vendor_dlkm` & `system` | Unused `gt9886.ko`/`gt9896s.ko` probed at boot; default `surfaceflinger` prio & LGSI fling | `vendor_dlkm_a`, `system_a` | **Fixed**: removed Goodix lines (`171->169`), SF `priority -20`, LGSI `30/20` |
 
 ---
 
@@ -102,6 +107,15 @@ Every inline overwrite sits at an instruction with **zero existing relocation en
 - Removed legacy duplicate `himax_tp.idc` and unused `/data/system/devices/idc/` copy assumptions.
 - `himax-touchscreen.idc` disables broken pressure scaling (`touch.pressure.calibration = none`, `touch.size.calibration = diameter`, `touch.wake = 1`).
 - `himax-stylus.idc` configures Precision Pen 2 as direct digitizer (`touch.deviceType = touchScreen`, `touch.gestureMode = spots`, 12-bit linear scale `0.000244140625`, `touch.filter.level = 2`).
+
+### `v7.0.0` Additions (`BUG-25..BUG-29`)
+- **`.text` Cave Expansion (`0x249C8..0x24ACC`, `+260 B`, `11,539` `.rela.text` entries):**
+  - `H_gmshow` (`0x0BBCC` -> `0x24A74`): handles `w20 == 2` cleanly in `himax_game_mode_show` (`"palm mode is on\n"`).
+  - `H_gm_floor` (`0x14EB4` -> `0x24A84`): promotes `w19 == 0 -> w19 = 2` in `himax_mcu_set_game_mode` so Android's `TouchscreenServiceManager: setBigPalm by hidl v1_0 mode = 0` cannot turn off Game Mode `2` (`0x10007FE0 = 0xA55A0000`).
+  - `H_boot` (`0x1BB28` -> `0x24A94`): loads `private_ts` via explicit relocations `(sym 1518, type 275)` + `(sym 1518, type 286)` right after `hx_0f_op_file_dirly` cold-loads Zero-Flash SRAM and latches `HSEN=1`, `GameMode=2`, `Idle=0`.
+- **DTBO SPI (`dtbo_custom.img`):** `0x1F24` bumped `0x00895440` (`9 MHz`) -> `0x00b71b00` (`12 MHz`).
+- **Himax Firmware (`vendor_a` -> `/vendor/firmware/Himax_firmware_{boe,self_boe,boe_2}.bin`):** `Part[2]` (`sram=0x10007084`, `sz=0x210`, `@ 0x294FE`) edge suppression coordinates (`+0x1e6, +0x1eb, +0x1f0, +0x1f5`) changed `0x1e` (`30 px`) -> `0x08` (`8 px`), recomputed trailing 32-bit Himax CRC-32C (`0x82F63B78`) so all 11 firmware parts pass `hx_crc32c == 0`.
+- **`super_custom.img` System/Vendor Tuning:** `vendor_dlkm/lib/modules/modules.load` (`171 -> 169`, removed `gt9886.ko`/`gt9896s.ko`); `powerscntbl.xml` (`MTKPOWER_HINT_APP_TOUCH` Cluster 1 `2.0 GHz`, Cluster 0 `4.0 GHz` hint, GPU `2`, `UCLAMP_MIN_TA=100`); `surfaceflinger.rc` (`priority -20`); `vendor/build.prop` & `system/build.prop` (`hw_hfr_suspend=0`, `set_idle_timer_ms=0`, `set_touch_timer_ms=4000`, `input_fling.boost_velocity=30`, `input_scroll.boost_distance=20`); `/system/usr/idc/himax-*.idc` baked natively (`com.lenovo.penservice` preserved ON).
 
 ### Intentionally Preserved Hardware Behavior (`BUG-14`, `BUG-18`)
 - **Stock Haptics (`BUG-18` Removed):** Hardware vibration (`soc:regulator_vibrator`) induces zero touch errors on S231018 and is never disabled or muted.
